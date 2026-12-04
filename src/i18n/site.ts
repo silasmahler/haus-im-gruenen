@@ -441,6 +441,17 @@ const de = {
     unavailableText:
       'Das Anfrageformular ist gerade noch nicht freigeschaltet. Bitte versuchen Sie es in Kürze noch einmal.',
   },
+  calendar: {
+    title: 'Belegung',
+    intro: 'Hier sehen Sie, wann das Haus bereits belegt ist. Freie Zeiträume fragen Sie gern direkt bei uns an.',
+    free: 'frei',
+    busy: 'belegt',
+    prev: 'Vorheriger Monat',
+    next: 'Nächster Monat',
+    loading: 'Belegung wird geladen …',
+    error: 'Die Belegung konnte gerade nicht geladen werden. Fragen Sie gern direkt bei uns an.',
+    note: 'Der Abreisetag ist jeweils wieder frei für die nächste Anreise.',
+  },
 }
 
 export type SiteDict = typeof de
@@ -858,6 +869,17 @@ const en: SiteDict = {
     nights: (n: number) => (n === 1 ? '1 night' : `${n} nights`),
     errorText: 'Unfortunately your enquiry could not be sent. Please try again later.',
     unavailableText: 'The enquiry form is not switched on yet. Please try again shortly.',
+  },
+  calendar: {
+    title: 'Availability',
+    intro: 'This shows when the house is already booked. Feel free to ask us directly about free dates.',
+    free: 'available',
+    busy: 'booked',
+    prev: 'Previous month',
+    next: 'Next month',
+    loading: 'Loading availability …',
+    error: 'Availability could not be loaded right now. Feel free to ask us directly.',
+    note: 'The departure day is free again for the next arrival.',
   },
 }
 

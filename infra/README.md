@@ -24,3 +24,32 @@ Responses: `200 {ok:true}`, `400 {ok:false,error}` (e.g. `invalid:email`, `requi
 `host`, `hero`, `menu` must be `''`, `'ja'` or `'nein'` (else `400 invalid:<field>`); notes up to 2000 characters, text fields up to 4000.
 The mail goes to `FeedbackRecipient` (default info@silas-mahler.de) with subject „Abstimmung Website: Antwort von Susanne“ and Reply-To `FeedbackReplyTo` (default mail@ambergarten.com). The inquiry route is unchanged.
 The page reads `NEXT_PUBLIC_FEEDBACK_URL` (fallback `NEXT_PUBLIC_INQUIRY_URL`), so a preview build can enable it without activating the booking form.
+
+## Belegungskalender (`infra/calendar/`, Stack `haus-im-gruenen-calendar`)
+
+Eigener Stack neben der Anfrage-Lambda: DynamoDB-Tabelle + Lambda mit Function URL + EventBridge-Regel (alle 15 Min. iCal-Import).
+Die Website liest die URL aus `NEXT_PUBLIC_CALENDAR_URL`; ohne sie zeigen /preise und /kontakt keinen Kalender und /verwaltung „noch nicht eingerichtet“.
+
+Routen (`end` ist exklusiv = Abreisetag):
+
+| Route | Zweck |
+|---|---|
+| `GET /belegung` | öffentlich, nur zusammengeführte belegte Zeiträume, keine Notizen/Quellen |
+| `GET /ical/<token>/booking.ics` | Export für Booking.com: manuell + Traum-Ferienwohnungen |
+| `GET /ical/<token>/traumferienwohnung.ics` | Export für Traum-Ferienwohnungen: manuell + Booking.com |
+| `POST /login/code` `{email}` | Code per Mail (antwortet immer `ok`, auch für Adressen außerhalb der Allowlist) |
+| `POST /login` `{email,code}` | liefert Session-Token |
+| `GET /admin`, `POST /admin/bookings`, `DELETE /admin/bookings/<id>`, `POST /logout` | Verwaltung (Bearer-Token); importierte Buchungen sind schreibgeschützt |
+
+Kein Echo: Jeder Export enthält nie die Buchungen des Portals, das ihn abruft.
+Das Export-Token liegt nicht im Repo (Stack-Parameter `ExportToken`, NoEcho).
+
+Deploy: `AWS_PROFILE=kreinn-mfa infra/calendar/deploy.sh [Key=Value …]` – nicht angegebene Parameter behalten ihren Wert.
+Sofort-Import: Lambda mit `{"importNow":true}` aufrufen.
+
+Für den Echtbetrieb fehlt noch:
+
+1. `AdminEmails=<Susannes Adresse>` (kommagetrennt, mehrere möglich).
+2. `LoginDelivery=ses` und SES-Absender `SenderAddress` verifizieren. Im Testmodus (`log`) steht der Code nur im CloudWatch-Log `/aws/lambda/haus-im-gruenen-calendar` („LOGIN-CODE (Testmodus…“).
+3. `FeedBooking=` / `FeedTraumferienwohnung=` mit den Export-Links der Portale (Booking: Extranet → Raten & Verfügbarkeit → Kalender synchronisieren; Traum-Ferienwohnungen: Inserat bearbeiten → Synchronisation → „Belegungsplan exportieren“).
+4. Unsere beiden `.ics`-Links im jeweiligen Portal als Import eintragen (Booking importiert etwa alle 2 Stunden).

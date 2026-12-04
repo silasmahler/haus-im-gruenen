@@ -1,0 +1,151 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: haus-im-gruenen.com occupancy calendar with iCal import/export (DynamoDB + Lambda Function URL). Deploy with infra/calendar/deploy.sh
+
+Parameters:
+  AdminEmails:
+    Type: String
+    Default: ''
+    Description: Comma-separated addresses allowed to log in to /verwaltung
+  LoginDelivery:
+    Type: String
+    Default: log
+    AllowedValues: [log, ses]
+    Description: log = code only in CloudWatch (test mode, no mail); ses = code is mailed
+  SenderAddress:
+    Type: String
+    Default: anmeldung@haus-im-gruenen.com
+  FeedBooking:
+    Type: String
+    Default: ''
+    Description: iCal export URL of the Booking.com listing
+  FeedTraumferienwohnung:
+    Type: String
+    Default: ''
+    Description: iCal export URL of the Traumferienwohnung listing
+  ExportToken:
+    Type: String
+    NoEcho: true
+    MinLength: 32
+    AllowedPattern: '[A-Za-z0-9]+'
+    Description: Secret path segment of the public .ics export URLs
+
+Resources:
+  Table:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: haus-im-gruenen-calendar
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: pk, AttributeType: S }
+        - { AttributeName: sk, AttributeType: S }
+      KeySchema:
+        - { AttributeName: pk, KeyType: HASH }
+        - { AttributeName: sk, KeyType: RANGE }
+      TimeToLiveSpecification: { AttributeName: ttl, Enabled: true }
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true }
+      Tags: [{ Key: Project, Value: haus-im-gruenen }]
+
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/haus-im-gruenen-calendar
+      RetentionInDays: 30
+      Tags: [{ Key: Project, Value: haus-im-gruenen }]
+
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - { Effect: Allow, Principal: { Service: lambda.amazonaws.com }, Action: sts:AssumeRole }
+      Policies:
+        - PolicyName: calendar
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:DeleteItem, dynamodb:Query]
+                Resource: !GetAtt Table.Arn
+              - Effect: Allow
+                Action: [ses:SendEmail]
+                Resource: '*'
+                Condition: { StringEquals: { 'ses:FromAddress': !Ref SenderAddress } }
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt LogGroup.Arn
+      Tags: [{ Key: Project, Value: haus-im-gruenen }]
+
+  Function:
+    Type: AWS::Lambda::Function
+    DependsOn: LogGroup
+    Properties:
+      FunctionName: haus-im-gruenen-calendar
+      Runtime: nodejs22.x
+      Handler: index.handler
+      Role: !GetAtt Role.Arn
+      MemorySize: 256
+      Timeout: 30
+      ReservedConcurrentExecutions: 3
+      LoggingConfig: { LogGroup: !Ref LogGroup }
+      Environment:
+        Variables:
+          TABLE: !Ref Table
+          ADMIN_EMAILS: !Ref AdminEmails
+          LOGIN_DELIVERY: !Ref LoginDelivery
+          FROM: !Ref SenderAddress
+          FEED_BOOKING: !Ref FeedBooking
+          FEED_TRAUMFERIENWOHNUNG: !Ref FeedTraumferienwohnung
+          EXPORT_TOKEN: !Ref ExportToken
+      Tags: [{ Key: Project, Value: haus-im-gruenen }]
+      Code:
+        ZipFile: |
+__CODE__
+
+  FunctionUrl:
+    Type: AWS::Lambda::Url
+    Properties:
+      TargetFunctionArn: !GetAtt Function.Arn
+      AuthType: NONE
+      Cors:
+        AllowOrigins: [https://haus-im-gruenen.com, https://www.haus-im-gruenen.com, https://vorschau.haus-im-gruenen.com, https://main.d2tgnt3qldutrv.amplifyapp.com, http://localhost:3007, http://localhost:8471]
+        AllowMethods: [GET, POST, DELETE]
+        AllowHeaders: [content-type, authorization]
+        MaxAge: 86400
+
+  UrlPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref Function
+      Action: lambda:InvokeFunctionUrl
+      Principal: '*'
+      FunctionUrlAuthType: NONE
+
+  InvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref Function
+      Action: lambda:InvokeFunction
+      Principal: '*'
+      InvokedViaFunctionUrl: true
+
+  ImportSchedule:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Fetch the portal iCal feeds every 15 minutes
+      ScheduleExpression: rate(15 minutes)
+      Targets: [{ Id: import, Arn: !GetAtt Function.Arn }]
+
+  SchedulePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref Function
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt ImportSchedule.Arn
+
+Outputs:
+  FunctionUrl:
+    Value: !GetAtt FunctionUrl.FunctionUrl

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 
+import { AvailabilityCalendar } from '@/components/calendar/AvailabilityCalendar'
 import { Hosts } from '@/components/Hosts'
 import { Placeholder } from '@/components/Placeholder'
 import { InquiryForm } from '@/components/InquiryForm'
@@ -33,6 +34,8 @@ export function KontaktContent() {
       ))}
 
       <Hosts className="mt-10 rounded-lg bg-sage-light/60 p-5 sm:p-6" />
+
+      <AvailabilityCalendar className="mt-12" />
 
       <fieldset className="mt-10">
         <legend className="text-sm font-medium text-ink">{k.chooseLabel}</legend>

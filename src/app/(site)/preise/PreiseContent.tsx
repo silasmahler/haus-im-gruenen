@@ -3,6 +3,7 @@
 import { ArrowRight, Briefcase, Sun } from 'lucide-react'
 import Link from 'next/link'
 
+import { AvailabilityCalendar } from '@/components/calendar/AvailabilityCalendar'
 import { Placeholder } from '@/components/Placeholder'
 import { useLanguage } from '@/i18n/LanguageContext'
 import { useSite } from '@/i18n/site'
@@ -10,7 +11,7 @@ import { useSite } from '@/i18n/site'
 const dot = <span className="mt-3 size-1.5 shrink-0 rounded-full bg-moss" aria-hidden />
 
 // Prices are shown as delivered in the owner's concept (§7), marked provisional.
-// No price calendar or automatic calculation until the rules are confirmed.
+// No price calendar or automatic calculation until the rules are confirmed; the occupancy calendar shows booked/free only.
 export function PreiseContent() {
   const { locale } = useLanguage()
   const p = useSite().preise
@@ -53,6 +54,8 @@ export function PreiseContent() {
           <span className="mt-2 text-sm text-ink-soft">{p.firmaText}</span>
         </Link>
       </div>
+
+      <AvailabilityCalendar className="pt-16" />
 
       <section className="pt-16">
         <h2 className="font-display text-3xl text-ink">{p.tableTitle}</h2>
