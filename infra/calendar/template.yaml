@@ -28,6 +28,10 @@ Parameters:
     MinLength: 32
     AllowedPattern: '[A-Za-z0-9]+'
     Description: Secret path segment of the public .ics export URLs
+  AlertEmail:
+    Type: String
+    Default: info@silas-mahler.de
+    Description: Receives one mail per import incident (SNS subscription must be confirmed once)
 
 Resources:
   Table:
@@ -54,6 +58,21 @@ Resources:
       RetentionInDays: 30
       Tags: [{ Key: Project, Value: haus-im-gruenen }]
 
+  PublicLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/haus-im-gruenen-calendar-public
+      RetentionInDays: 30
+      Tags: [{ Key: Project, Value: haus-im-gruenen }]
+
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: haus-im-gruenen-calendar-alerts
+      DisplayName: Haus im Gruenen Kalender
+      Subscription: [{ Protocol: email, Endpoint: !Ref AlertEmail }]
+      Tags: [{ Key: Project, Value: haus-im-gruenen }]
+
   Role:
     Type: AWS::IAM::Role
     Properties:
@@ -67,8 +86,11 @@ Resources:
             Version: '2012-10-17'
             Statement:
               - Effect: Allow
-                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:DeleteItem, dynamodb:Query]
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:DeleteItem, dynamodb:UpdateItem, dynamodb:Query]
                 Resource: !GetAtt Table.Arn
+              - Effect: Allow
+                Action: [sns:Publish]
+                Resource: !Ref AlertTopic
               - Effect: Allow
                 Action: [ses:SendEmail]
                 Resource: '*'
@@ -77,6 +99,77 @@ Resources:
                 Action: [logs:CreateLogStream, logs:PutLogEvents]
                 Resource: !GetAtt LogGroup.Arn
       Tags: [{ Key: Project, Value: haus-im-gruenen }]
+
+  PublicRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - { Effect: Allow, Principal: { Service: lambda.amazonaws.com }, Action: sts:AssumeRole }
+      Policies:
+        - PolicyName: calendar-public
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:Query]
+                Resource: !GetAtt Table.Arn
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt PublicLogGroup.Arn
+      Tags: [{ Key: Project, Value: haus-im-gruenen }]
+
+  # Same code, read-only: serves /belegung and the .ics export so a flood there cannot use up the
+  # concurrency of login, admin and import (separate reserved pools).
+  PublicFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: PublicLogGroup
+    Properties:
+      FunctionName: haus-im-gruenen-calendar-public
+      Runtime: nodejs22.x
+      Handler: index.handler
+      Role: !GetAtt PublicRole.Arn
+      MemorySize: 256
+      Timeout: 10
+      ReservedConcurrentExecutions: 5
+      LoggingConfig: { LogGroup: !Ref PublicLogGroup }
+      Environment:
+        Variables:
+          ROLE: public
+          TABLE: !Ref Table
+          EXPORT_TOKEN: !Ref ExportToken
+      Tags: [{ Key: Project, Value: haus-im-gruenen }]
+      Code:
+        ZipFile: |
+__CODE__
+
+  PublicFunctionUrl:
+    Type: AWS::Lambda::Url
+    Properties:
+      TargetFunctionArn: !GetAtt PublicFunction.Arn
+      AuthType: NONE
+      Cors:
+        AllowOrigins: [https://haus-im-gruenen.com, https://www.haus-im-gruenen.com, https://vorschau.haus-im-gruenen.com, https://main.d2tgnt3qldutrv.amplifyapp.com, http://localhost:3007, http://localhost:8471]
+        AllowMethods: [GET]
+        AllowHeaders: [content-type]
+        MaxAge: 86400
+
+  PublicUrlPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref PublicFunction
+      Action: lambda:InvokeFunctionUrl
+      Principal: '*'
+      FunctionUrlAuthType: NONE
+
+  PublicInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref PublicFunction
+      Action: lambda:InvokeFunction
+      Principal: '*'
+      InvokedViaFunctionUrl: true
 
   Function:
     Type: AWS::Lambda::Function
@@ -88,7 +181,7 @@ Resources:
       Role: !GetAtt Role.Arn
       MemorySize: 256
       Timeout: 30
-      ReservedConcurrentExecutions: 3
+      ReservedConcurrentExecutions: 5
       LoggingConfig: { LogGroup: !Ref LogGroup }
       Environment:
         Variables:
@@ -99,6 +192,8 @@ Resources:
           FEED_BOOKING: !Ref FeedBooking
           FEED_TRAUMFERIENWOHNUNG: !Ref FeedTraumferienwohnung
           EXPORT_TOKEN: !Ref ExportToken
+          ALERT_TOPIC: !Ref AlertTopic
+          PUBLIC_URL: !GetAtt PublicFunctionUrl.FunctionUrl
       Tags: [{ Key: Project, Value: haus-im-gruenen }]
       Code:
         ZipFile: |
@@ -148,4 +243,8 @@ __CODE__
 
 Outputs:
   FunctionUrl:
+    Description: Login, admin (NEXT_PUBLIC_CALENDAR_URL)
     Value: !GetAtt FunctionUrl.FunctionUrl
+  PublicUrl:
+    Description: /belegung and .ics export (NEXT_PUBLIC_CALENDAR_PUBLIC_URL)
+    Value: !GetAtt PublicFunctionUrl.FunctionUrl

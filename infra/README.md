@@ -27,8 +27,12 @@ The page reads `NEXT_PUBLIC_FEEDBACK_URL` (fallback `NEXT_PUBLIC_INQUIRY_URL`), 
 
 ## Belegungskalender (`infra/calendar/`, Stack `haus-im-gruenen-calendar`)
 
-Eigener Stack neben der Anfrage-Lambda: DynamoDB-Tabelle + Lambda mit Function URL + EventBridge-Regel (alle 15 Min. iCal-Import).
-Die Website liest die URL aus `NEXT_PUBLIC_CALENDAR_URL`; ohne sie zeigen /preise und /kontakt keinen Kalender und /verwaltung „noch nicht eingerichtet“.
+Eigener Stack neben der Anfrage-Lambda: DynamoDB-Tabelle, EventBridge-Regel (alle 15 Min. iCal-Import), SNS-Topic für Alarme und zwei Lambdas mit Function URL:
+
+- `haus-im-gruenen-calendar` (Output `FunctionUrl`): Verwaltung, Login, Import; reservierte Concurrency 5.
+- `haus-im-gruenen-calendar-public` (Output `PublicUrl`, `ROLE=public`, nur Lesezugriff): nur `/belegung` (60 s In-Memory-Cache) und `.ics`-Export, alles andere 404; eigene reservierte Concurrency 5. Eine Anfrageflut darauf sperrt Verwaltung und Import nicht aus. Die Haupt-Lambda beantwortet beide Routen weiterhin (alte Links bleiben gültig).
+
+Die Website liest `NEXT_PUBLIC_CALENDAR_URL` (Verwaltung) und `NEXT_PUBLIC_CALENDAR_PUBLIC_URL` (öffentlicher Kalender, Fallback auf die erste); ohne sie zeigen /preise und /kontakt keinen Kalender und /verwaltung „noch nicht eingerichtet“.
 
 Routen (`end` ist exklusiv = Abreisetag):
 
@@ -42,6 +46,16 @@ Routen (`end` ist exklusiv = Abreisetag):
 | `GET /admin`, `POST /admin/bookings`, `DELETE /admin/bookings/<id>`, `POST /logout` | Verwaltung (Bearer-Token); importierte Buchungen sind schreibgeschützt |
 
 Kein Echo: Jeder Export enthält nie die Buchungen des Portals, das ihn abruft.
+
+Schutzregeln (Konstanten oben in `handler.js`, Tests in `calendar.test.mjs`):
+
+- Leerer Feed: Liefert ein Portal 0 Termine, obwohl noch Buchungen gespeichert sind, bleiben sie stehen (`held`); erst beim 4. leeren Lauf hintereinander (~1 h) werden sie freigegeben.
+- Fehlgeschlagener Abruf: letzte gültige Daten bleiben; nach 8 Fehlschlägen hintereinander (~2 h) Alarm.
+- Alarm: eine Mail pro Störung über SNS an `AlertEmail` (Default info@silas-mahler.de, Abo muss einmal bestätigt werden); erst nach einem fehlerfreien Lauf kann wieder eine kommen.
+- Login: höchstens 5 Code-Anforderungen und 10 Fehlversuche pro Adresse und Stunde (danach 429), zusätzlich 5 Versuche pro Code.
+- Sitzung: 30 Tage, verlängert sich bei Benutzung (TTL höchstens einmal täglich neu gesetzt).
+
+`deploy.sh` bettet den Code ohne Kommentarzeilen/Einrückung in beide Funktionen ein (CloudFormation-Limit 51.200 Bytes) und lässt die Tests vorher gegen Original und eingebettete Fassung laufen.
 Das Export-Token liegt nicht im Repo (Stack-Parameter `ExportToken`, NoEcho).
 
 Deploy: `AWS_PROFILE=kreinn-mfa infra/calendar/deploy.sh [Key=Value …]` – nicht angegebene Parameter behalten ihren Wert.

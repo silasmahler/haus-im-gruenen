@@ -43,6 +43,8 @@ export function shiftMonth(ym: { y: number; m: number }, n: number) {
 }
 
 export const CALENDAR_URL = (process.env.NEXT_PUBLIC_CALENDAR_URL || '').replace(/\/$/, '')
+// read-only endpoint for the public calendar; falls back to the admin endpoint
+export const CALENDAR_PUBLIC_URL = (process.env.NEXT_PUBLIC_CALENDAR_PUBLIC_URL || CALENDAR_URL).replace(/\/$/, '')
 
 // Strong, unambiguous occupancy colours (white text ≥ 5:1 on all of them).
 // Half/half days: top-left = morning, bottom-right = afternoon.

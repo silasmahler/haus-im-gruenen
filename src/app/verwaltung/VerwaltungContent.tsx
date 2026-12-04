@@ -9,7 +9,7 @@ import { MonthGrid } from '@/components/calendar/MonthGrid'
 
 type Source = 'manuell' | 'booking' | 'traumferienwohnung'
 type Booking = { id: string; source: Source; start: string; end: string; note?: string }
-type ImportStatus = { configured: boolean; lastRun: string | null; ok: boolean | null; count: number | null }
+type ImportStatus = { configured: boolean; lastRun: string | null; ok: boolean | null; count: number | null; held?: boolean }
 type AdminState = {
   bookings: Booking[]
   imports: Record<'booking' | 'traumferienwohnung', ImportStatus>
@@ -26,6 +26,8 @@ const btnSecondary = `${btn} border border-line bg-paper text-ink hover:border-m
 
 const long = (d: string) => formatDay(d, 'de-DE', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })
 const nightsText = (n: number) => (n === 1 ? '1 Nacht' : `${n} Nächte`)
+
+const tooMany = 'Zu viele Versuche. Aus Sicherheitsgründen ist die Anmeldung für diese Adresse kurz gesperrt – bitte in einer Stunde noch einmal versuchen.'
 
 async function api(path: string, init: RequestInit = {}, token?: string) {
   const r = await fetch(`${CALENDAR_URL}${path}`, {
@@ -107,6 +109,7 @@ function Login({ onToken }: { onToken: (t: string) => void }) {
     const r = await api('/login/code', { method: 'POST', body: JSON.stringify({ email }) }).catch(() => null)
     setBusy(false)
     if (r?.ok) setStep('code')
+    else if (r?.status === 429) setError(tooMany)
     else setError('Das hat gerade nicht geklappt. Bitte prüfen Sie die Adresse und versuchen Sie es noch einmal.')
   }
 
@@ -117,6 +120,7 @@ function Login({ onToken }: { onToken: (t: string) => void }) {
     const r = await api('/login', { method: 'POST', body: JSON.stringify({ email, code }) }).catch(() => null)
     setBusy(false)
     if (r?.ok && typeof r.token === 'string') onToken(r.token)
+    else if (r?.status === 429) setError(tooMany)
     else setError('Der Code stimmt nicht oder ist abgelaufen. Bitte noch einmal versuchen oder einen neuen Code anfordern.')
   }
 
@@ -451,7 +455,9 @@ function Admin({ token, onExpired }: { token: string; onExpired: () => void }) {
                     Abgleich:{' '}
                     {!st.configured
                       ? 'noch nicht eingerichtet'
-                      : st.ok === false
+                      : st.held
+                        ? 'Kalender des Portals ist gerade leer – die bisherigen Buchungen bleiben vorerst belegt'
+                        : st.ok === false
                         ? `zuletzt fehlgeschlagen (${st.lastRun ? new Date(st.lastRun).toLocaleString('de-DE') : '–'})`
                         : st.lastRun
                           ? `zuletzt ${new Date(st.lastRun).toLocaleString('de-DE')}, ${st.count ?? 0} Buchungen`

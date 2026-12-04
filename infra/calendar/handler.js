@@ -8,6 +8,12 @@ const EXPORT_SOURCES = { booking: ['manuell', 'traumferienwohnung'], traumferien
 const FEEDS = { booking: 'FEED_BOOKING', traumferienwohnung: 'FEED_TRAUMFERIENWOHNUNG' };
 const OWN_UID = '@haus-im-gruenen.com';
 const DAY = 86400000;
+const EMPTY_RUNS_BEFORE_DELETE = 4; // a feed must be empty this many runs in a row (~1 h) before its bookings are released
+const FAIL_RUNS_BEFORE_ALERT = 8; // ~2 h of failed imports before Silas gets a mail
+const CODE_REQUESTS_PER_HOUR = 5;
+const FAILED_LOGINS_PER_HOUR = 10;
+const SESSION_DAYS = 30;
+const PUBLIC_CACHE_MS = 60000;
 
 // ---------- pure helpers (tested in calendar.test.mjs) ----------
 const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && new Date(s + 'T00:00:00Z').toISOString().slice(0, 10) === s;
@@ -68,6 +74,25 @@ function importable(source, events, existing, now = today()) {
   return out;
 }
 
+// Decides what one successful feed fetch changes. A feed that suddenly has no events while we still store
+// bookings from it is treated as a possible portal outage: keep everything until it stays empty long enough.
+function planImport(wanted, stored, prev = {}) {
+  if (wanted.length === 0 && stored.length > 0) {
+    const emptyRuns = (prev.emptyRuns || 0) + 1;
+    if (emptyRuns < EMPTY_RUNS_BEFORE_DELETE) return { toDelete: [], toAdd: [], emptyRuns, held: true };
+    return { toDelete: stored, toAdd: [], emptyRuns: 0, held: false, released: true };
+  }
+  const keep = new Set(wanted.map((w) => w.id));
+  const have = new Set(stored.map((x) => x.id));
+  return { toDelete: stored.filter((x) => !keep.has(x.id)), toAdd: wanted.filter((w) => !have.has(w.id)), emptyRuns: 0, held: false };
+}
+
+// One mail per incident: send when a problem starts, stay quiet until the feed is healthy again.
+function alertDecision(prev = {}, next) {
+  const problem = next.held || next.released || (next.failRuns || 0) >= FAIL_RUNS_BEFORE_ALERT;
+  return { send: problem && !prev.alerted, alerted: problem ? true : false };
+}
+
 function mergeRanges(bookings, from, to) {
   const r = bookings
     .filter((b) => b.end > from && b.start < to)
@@ -109,19 +134,37 @@ function db() {
   return ddb;
 }
 const T = () => process.env.TABLE;
-const get = async (pk, sk) => (await db().send(new lib.GetCommand({ TableName: T(), Key: { pk, sk } }))).Item;
-const put = (Item) => db().send(new lib.PutCommand({ TableName: T(), Item }));
-const del = (pk, sk) => db().send(new lib.DeleteCommand({ TableName: T(), Key: { pk, sk } }));
-async function query(pk) {
-  const items = [];
-  let ExclusiveStartKey;
-  do {
-    const r = await db().send(new lib.QueryCommand({ TableName: T(), KeyConditionExpression: 'pk = :p', ExpressionAttributeValues: { ':p': pk }, ExclusiveStartKey }));
-    items.push(...r.Items);
-    ExclusiveStartKey = r.LastEvaluatedKey;
-  } while (ExclusiveStartKey);
-  return items;
-}
+let store = {
+  get: async (pk, sk) => (await db().send(new lib.GetCommand({ TableName: T(), Key: { pk, sk } }))).Item,
+  put: (Item) => db().send(new lib.PutCommand({ TableName: T(), Item })),
+  del: (pk, sk) => db().send(new lib.DeleteCommand({ TableName: T(), Key: { pk, sk } })),
+  async query(pk) {
+    const items = [];
+    let ExclusiveStartKey;
+    do {
+      const r = await db().send(new lib.QueryCommand({ TableName: T(), KeyConditionExpression: 'pk = :p', ExpressionAttributeValues: { ':p': pk }, ExclusiveStartKey }));
+      items.push(...r.Items);
+      ExclusiveStartKey = r.LastEvaluatedKey;
+    } while (ExclusiveStartKey);
+    return items;
+  },
+  // atomic counter with expiry; returns the new value
+  async incr(pk, sk, ttl) {
+    const r = await db().send(new lib.UpdateCommand({ TableName: T(), Key: { pk, sk }, UpdateExpression: 'ADD n :one SET #t = if_not_exists(#t, :ttl)', ExpressionAttributeNames: { '#t': 'ttl' }, ExpressionAttributeValues: { ':one': 1, ':ttl': ttl }, ReturnValues: 'UPDATED_NEW' }));
+    return r.Attributes.n;
+  },
+  async alert(subject, text) {
+    if (!process.env.ALERT_TOPIC) return console.log('ALERT (kein Topic):', subject);
+    const { SNSClient, PublishCommand } = require('@aws-sdk/client-sns');
+    await new SNSClient({}).send(new PublishCommand({ TopicArn: process.env.ALERT_TOPIC, Subject: subject, Message: text }));
+  },
+};
+const get = (pk, sk) => store.get(pk, sk);
+const put = (Item) => store.put(Item);
+const del = (pk, sk) => store.del(pk, sk);
+const query = (pk) => store.query(pk);
+const hourBucket = () => new Date(Date.now()).toISOString().slice(0, 13);
+const hourTtl = () => Math.floor(Date.now() / 1000) + 7200;
 const bookings = async () => (await query('BOOKING')).map((i) => ({ id: i.sk, source: i.source, start: i.start, end: i.end, note: i.note || '' }));
 
 async function deliverCode(email, code) {
@@ -152,12 +195,18 @@ async function session(event) {
   const m = /^Bearer\s+(\S+)$/i.exec(event.headers?.authorization || '');
   if (!m) return null;
   const s = await get('SESSION#' + sha(m[1]), '-');
-  return s && s.ttl > Date.now() / 1000 ? s : null;
+  const now = Date.now() / 1000;
+  if (!s || s.ttl <= now) return null;
+  // sliding expiry, written at most once a day
+  if (s.ttl < now + (SESSION_DAYS - 1) * 86400) await put({ ...s, ttl: Math.floor(now) + SESSION_DAYS * 86400 });
+  return s;
 }
 
 async function requestCode(b) {
   const email = String(b.email || '').trim().toLowerCase();
   if (!email || email.length > 200) return bad('invalid:email');
+  // counted for every address, so the answer does not reveal who is on the allowlist
+  if ((await store.incr('RATE#code#' + email, hourBucket(), hourTtl())) > CODE_REQUESTS_PER_HOUR) return bad('rate_limited', 429);
   if (allowlist().includes(email)) {
     const prev = await get('CODE#' + email, '-');
     if (!prev || prev.created < Date.now() - 60000) {
@@ -172,15 +221,22 @@ async function requestCode(b) {
 async function verifyCode(b) {
   const email = String(b.email || '').trim().toLowerCase();
   const code = String(b.code || '').replace(/\s/g, '');
-  const c = email && (await get('CODE#' + email, '-'));
-  if (!c || c.ttl < Date.now() / 1000 || c.attempts >= 5) return bad('invalid_code', 401);
+  if (!email || email.length > 200) return bad('invalid_code', 401);
+  const failKey = ['RATE#fail#' + email, hourBucket()];
+  if (((await get(...failKey))?.n || 0) >= FAILED_LOGINS_PER_HOUR) return bad('rate_limited', 429);
+  const c = await get('CODE#' + email, '-');
+  const fail = async () => {
+    await store.incr(...failKey, hourTtl());
+    return bad('invalid_code', 401);
+  };
+  if (!c || c.ttl < Date.now() / 1000 || c.attempts >= 5) return fail();
   if (!safeEqual(c.hash, sha(email + '|' + code))) {
     await put({ ...c, attempts: c.attempts + 1 });
-    return bad('invalid_code', 401);
+    return fail();
   }
   await del('CODE#' + email, '-');
   const token = crypto.randomBytes(32).toString('base64url');
-  await put({ pk: 'SESSION#' + sha(token), sk: '-', email, ttl: Math.floor(Date.now() / 1000) + 30 * 86400 });
+  await put({ pk: 'SESSION#' + sha(token), sk: '-', email, ttl: Math.floor(Date.now() / 1000) + SESSION_DAYS * 86400 });
   return res(200, { ok: true, token });
 }
 
@@ -188,9 +244,10 @@ async function adminState(event) {
   const imports = {};
   for (const s of Object.keys(FEEDS)) {
     const st = await get('IMPORT', s);
-    imports[s] = { configured: !!process.env[FEEDS[s]], lastRun: st?.lastRun || null, ok: st?.ok ?? null, count: st?.count ?? null };
+    imports[s] = { configured: !!process.env[FEEDS[s]], lastRun: st?.lastRun || null, ok: st?.ok ?? null, count: st?.count ?? null, held: !!st?.held };
   }
-  const base = 'https://' + event.requestContext.domainName;
+  // export URLs live on the public function, not on this admin one
+  const base = (process.env.PUBLIC_URL || 'https://' + event.requestContext.domainName).replace(/\/$/, '');
   const exportUrls = Object.fromEntries(Object.keys(EXPORT_SOURCES).map((p) => [p, `${base}/ical/${process.env.EXPORT_TOKEN}/${p}.ics`]));
   const all = (await bookings()).filter((b) => b.end >= addDays(today(), -30)).sort((a, b) => (a.start < b.start ? -1 : 1));
   return res(200, { ok: true, bookings: all, imports, exportUrls });
@@ -218,12 +275,16 @@ async function removeBooking(id) {
   return res(200, { ok: true });
 }
 
+const PORTAL_NAME = { booking: 'Booking.com', traumferienwohnung: 'Traum-Ferienwohnungen' };
+
 async function runImport() {
   const result = {};
   for (const [source, envName] of Object.entries(FEEDS)) {
     const url = process.env[envName];
     if (!url) { result[source] = 'nicht konfiguriert'; continue; }
     const lastRun = new Date().toISOString();
+    const prev = (await get('IMPORT', source)) || {};
+    let next;
     try {
       const r = await fetch(url, { signal: AbortSignal.timeout(15000), headers: { 'user-agent': 'haus-im-gruenen-calendar/1' } });
       if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -231,32 +292,50 @@ async function runImport() {
       if (text.length > 2_000_000 || !text.includes('BEGIN:VCALENDAR')) throw new Error('kein gültiger iCal-Feed');
       const existing = await bookings();
       const wanted = importable(source, parseIcs(text), existing);
-      const keep = new Set(wanted.map((w) => w.id));
-      for (const old of existing.filter((x) => x.source === source && !keep.has(x.id))) await del('BOOKING', old.id);
-      const have = new Map(existing.map((x) => [x.id, x]));
-      for (const w of wanted) {
-        if (!have.has(w.id)) await put({ pk: 'BOOKING', sk: w.id, source, start: w.start, end: w.end, created: lastRun });
-      }
-      await put({ pk: 'IMPORT', sk: source, lastRun, ok: true, count: wanted.length });
-      result[source] = wanted.length;
+      const plan = planImport(wanted, existing.filter((x) => x.source === source), prev);
+      for (const old of plan.toDelete) await del('BOOKING', old.id);
+      for (const w of plan.toAdd) await put({ pk: 'BOOKING', sk: w.id, source, start: w.start, end: w.end, created: lastRun });
+      next = { lastRun, ok: true, count: wanted.length, failRuns: 0, emptyRuns: plan.emptyRuns, held: plan.held, released: !!plan.released };
+      result[source] = plan.held ? `leer (Lauf ${plan.emptyRuns}), Buchungen bleiben vorerst` : plan.released ? 'leer, Buchungen freigegeben' : wanted.length;
     } catch (e) {
       console.error('import failed', source, e.message); // keep the last good data
-      await put({ pk: 'IMPORT', sk: source, lastRun, ok: false, error: String(e.message).slice(0, 200) });
+      next = { lastRun, ok: false, error: String(e.message).slice(0, 200), count: prev.count, failRuns: (prev.failRuns || 0) + 1, emptyRuns: prev.emptyRuns || 0, held: !!prev.held };
       result[source] = 'Fehler: ' + e.message;
     }
+    const alert = alertDecision(prev, next);
+    if (alert.send) {
+      const name = PORTAL_NAME[source];
+      const why = next.held
+        ? `Der Kalender von ${name} ist plötzlich leer, obwohl noch Buchungen von dort gespeichert sind. Sie bleiben vorerst belegt und werden erst freigegeben, wenn der Kalender ${EMPTY_RUNS_BEFORE_DELETE} Abrufe hintereinander (etwa eine Stunde) leer bleibt.`
+        : next.released
+          ? `Der Kalender von ${name} war ${EMPTY_RUNS_BEFORE_DELETE} Abrufe hintereinander leer. Die Buchungen von dort sind jetzt freigegeben.`
+          : `Der Kalender von ${name} lässt sich seit ${next.failRuns} Abrufen (etwa ${Math.round(next.failRuns / 4)} Stunden) nicht laden. Letzter Fehler: ${next.error}. Die zuletzt geladenen Buchungen bleiben bestehen.`;
+      try {
+        await store.alert(`Belegungskalender: Problem mit ${name}`, `${why}\n\nBitte prüfen, ob die Kalender-Adresse noch stimmt und das Inserat aktiv ist.\nEs kommt keine weitere Mail, bis der Abruf wieder normal funktioniert.\n\nVerwaltung: https://vorschau.haus-im-gruenen.com/verwaltung`);
+      } catch (e) {
+        console.error('alert failed', e.message);
+        alert.alerted = !!prev.alerted; // retry on the next run
+      }
+    }
+    await put({ pk: 'IMPORT', sk: source, ...next, released: undefined, alerted: alert.alerted });
   }
   console.log('import', JSON.stringify(result));
   return result;
 }
 
+let publicCache = { at: 0, ranges: null };
+
 exports.handler = async (event) => {
-  if (event.source === 'aws.events' || event.importNow) return runImport();
+  const isAdmin = process.env.ROLE !== 'public';
+  if (event.source === 'aws.events' || event.importNow) return isAdmin ? runImport() : null;
   const method = event.requestContext?.http?.method;
   const path = (event.rawPath || '/').replace(/\/+$/, '') || '/';
 
   if (method === 'GET' && path === '/belegung') {
-    const ranges = mergeRanges(await bookings(), today(), addDays(today(), 550));
-    return res(200, { ok: true, ranges }, { 'cache-control': 'public, max-age=120' });
+    if (!publicCache.ranges || Date.now() - publicCache.at > PUBLIC_CACHE_MS) {
+      publicCache = { at: Date.now(), ranges: mergeRanges(await bookings(), today(), addDays(today(), 550)) };
+    }
+    return res(200, { ok: true, ranges: publicCache.ranges }, { 'cache-control': 'public, max-age=120' });
   }
   const ical = /^\/ical\/([^/]+)\/(booking|traumferienwohnung)\.ics$/.exec(path);
   if (method === 'GET' && ical) {
@@ -265,6 +344,8 @@ exports.handler = async (event) => {
     const list = (await bookings()).filter((b) => EXPORT_SOURCES[ical[2]].includes(b.source) && b.end >= from).sort((a, b) => (a.start < b.start ? -1 : 1));
     return { statusCode: 200, headers: { 'content-type': 'text/calendar; charset=utf-8', 'cache-control': 'no-store' }, body: toIcs(list) };
   }
+  // public function: only /belegung and the .ics export; login and admin run on their own function
+  if (!isAdmin) return bad('not_found', 404);
   if (!['GET', 'POST', 'DELETE'].includes(method)) return bad('method', 405);
 
   let b = {};
@@ -290,4 +371,4 @@ exports.handler = async (event) => {
   return bad('not_found', 404);
 };
 
-exports._test = { parseIcs, importable, mergeRanges, toIcs, addDays };
+exports._test = { parseIcs, importable, planImport, alertDecision, mergeRanges, toIcs, addDays, useStore: (s) => (store = s), limits: { EMPTY_RUNS_BEFORE_DELETE, CODE_REQUESTS_PER_HOUR, FAILED_LOGINS_PER_HOUR } };

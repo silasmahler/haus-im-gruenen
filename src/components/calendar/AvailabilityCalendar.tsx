@@ -6,11 +6,11 @@ import { useEffect, useState } from 'react'
 import { useLanguage } from '@/i18n/LanguageContext'
 import { useSite } from '@/i18n/site'
 
-import { CALENDAR_URL, covers, DAY, dayKind, type Range, shiftMonth, today } from './dates'
+import { CALENDAR_PUBLIC_URL, covers, DAY, dayKind, type Range, shiftMonth, today } from './dates'
 import { MonthGrid } from './MonthGrid'
 
 // Public occupancy: booked/free only, no sources or notes (the endpoint returns merged ranges).
-// Renders nothing when NEXT_PUBLIC_CALENDAR_URL is not set (e.g. production before go-live).
+// Renders nothing when NEXT_PUBLIC_CALENDAR_(PUBLIC_)URL is not set (e.g. production before go-live).
 export function AvailabilityCalendar({ className = '' }: { className?: string }) {
   const c = useSite().calendar
   const { locale } = useLanguage()
@@ -22,14 +22,14 @@ export function AvailabilityCalendar({ className = '' }: { className?: string })
   const [offset, setOffset] = useState(0)
 
   useEffect(() => {
-    if (!CALENDAR_URL) return
-    fetch(`${CALENDAR_URL}/belegung`)
+    if (!CALENDAR_PUBLIC_URL) return
+    fetch(`${CALENDAR_PUBLIC_URL}/belegung`)
       .then((r) => r.json())
       .then((j) => (j?.ok ? setRanges(j.ranges) : setFailed(true)))
       .catch(() => setFailed(true))
   }, [])
 
-  if (!CALENDAR_URL) return null
+  if (!CALENDAR_PUBLIC_URL) return null
 
   const a = shiftMonth(first, offset)
   const b = shiftMonth(first, offset + 1)
