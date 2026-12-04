@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react'
 import { useLanguage } from '@/i18n/LanguageContext'
 import { useSite } from '@/i18n/site'
 
-import { CALENDAR_URL, covers, type Range, shiftMonth, today } from './dates'
+import { CALENDAR_URL, covers, DAY, dayKind, type Range, shiftMonth, today } from './dates'
 import { MonthGrid } from './MonthGrid'
 
 // Public occupancy: booked/free only, no sources or notes (the endpoint returns merged ranges).
@@ -34,9 +34,8 @@ export function AvailabilityCalendar({ className = '' }: { className?: string })
   const a = shiftMonth(first, offset)
   const b = shiftMonth(first, offset + 1)
   const busy = (day: string) => !!ranges?.some((r) => covers(r, day))
-  const dayClass = (day: string) =>
-    day < now ? 'text-ink-soft/40' : busy(day) ? 'bg-wood-light/70 text-ink line-through decoration-wood/60' : 'bg-sage-light text-ink'
-  const dayLabel = (day: string) => (busy(day) ? c.busy : c.free)
+  const dayClass = (day: string) => (day < now ? DAY.past : DAY[dayKind(busy, day)])
+  const dayLabel = (day: string) => ({ free: c.free, busy: c.busy, arrival: c.arrival, departure: c.departure })[dayKind(busy, day)]
   const nav =
     'inline-flex size-10 items-center justify-center rounded-md border border-line text-ink hover:border-moss disabled:opacity-40 disabled:hover:border-line'
 
@@ -70,12 +69,16 @@ export function AvailabilityCalendar({ className = '' }: { className?: string })
             </div>
             <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-ink-soft">
               <span className="flex items-center gap-2">
-                <span className="size-4 rounded bg-sage-light ring-1 ring-sage" aria-hidden />
+                <span className={`size-5 rounded ${DAY.free}`} aria-hidden />
                 {c.free}
               </span>
               <span className="flex items-center gap-2">
-                <span className="size-4 rounded bg-wood-light/70 ring-1 ring-wood-light" aria-hidden />
+                <span className={`size-5 rounded ${DAY.busy}`} aria-hidden />
                 {c.busy}
+              </span>
+              <span className="flex items-center gap-2">
+                <span className={`size-5 rounded ${DAY.half}`} aria-hidden />
+                {c.halfLegend}
               </span>
               <span>{c.note}</span>
             </div>

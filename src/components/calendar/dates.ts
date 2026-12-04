@@ -43,3 +43,24 @@ export function shiftMonth(ym: { y: number; m: number }, n: number) {
 }
 
 export const CALENDAR_URL = (process.env.NEXT_PUBLIC_CALENDAR_URL || '').replace(/\/$/, '')
+
+// Strong, unambiguous occupancy colours (white text ≥ 5:1 on all of them).
+// Half/half days: top-left = morning, bottom-right = afternoon.
+export const DAY = {
+  free: 'bg-[#15803d] text-white font-semibold',
+  busy: 'bg-[#b91c1c] text-white font-semibold',
+  arrival: 'bg-[linear-gradient(135deg,#15803d_50%,#b91c1c_50%)] text-white font-semibold',
+  departure: 'bg-[linear-gradient(135deg,#b91c1c_50%,#15803d_50%)] text-white font-semibold',
+  half: 'bg-[linear-gradient(135deg,#15803d_50%,#b91c1c_50%)]',
+  past: 'text-ink-soft/40',
+}
+
+export type DayKind = 'free' | 'busy' | 'arrival' | 'departure'
+
+// [start, end) ranges: the arrival day is booked from the afternoon, the departure day is free from the afternoon.
+export function dayKind(isBusy: (day: string) => boolean, day: string): DayKind {
+  const now = isBusy(day)
+  const before = isBusy(addDays(day, -1))
+  if (now) return before ? 'busy' : 'arrival'
+  return before ? 'departure' : 'free'
+}

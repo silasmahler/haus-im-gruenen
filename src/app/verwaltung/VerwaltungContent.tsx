@@ -4,7 +4,7 @@ import { ChevronLeft, ChevronRight, Lock } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 
 import { BrandMark } from '@/components/Brand'
-import { CALENDAR_URL, covers, formatDay, nights, overlaps, shiftMonth, today } from '@/components/calendar/dates'
+import { addDays, CALENDAR_URL, covers, DAY, dayKind, formatDay, nights, overlaps, shiftMonth, today } from '@/components/calendar/dates'
 import { MonthGrid } from '@/components/calendar/MonthGrid'
 
 type Source = 'manuell' | 'booking' | 'traumferienwohnung'
@@ -261,15 +261,17 @@ function Admin({ token, onExpired }: { token: string; onExpired: () => void }) {
   const dayClass = (day: string) => {
     const hit = at(day)
     const inDraft = start && (end ? day >= start && day < end : day === start)
-    if (inDraft) return 'bg-moss text-white font-semibold'
-    if (selected && covers(selected, day)) return 'bg-wood text-white font-semibold'
-    if (hit) return hit.source === 'manuell' ? 'bg-wood-light text-ink' : 'bg-[#e8dccb] text-ink-soft ring-1 ring-inset ring-wood-light'
-    if (day < now) return 'text-ink-soft/40'
-    return 'bg-sage-light text-ink hover:bg-sage'
+    if (inDraft) return DRAFT
+    if (selected && covers(selected, day)) return SELECTED
+    if (hit && hit.source !== 'manuell' && dayKind((d) => !!at(d), day) === 'busy') return PORTAL_BUSY
+    if (!hit && day < now) return DAY.past
+    const kind = dayKind((d) => !!at(d), day)
+    return kind === 'free' ? `${DAY.free} hover:bg-[#166534]` : DAY[kind]
   }
   const dayLabel = (day: string) => {
     const hit = at(day)
-    return hit ? `belegt (${PORTAL[hit.source]})` : 'frei'
+    if (hit) return `${hit.start === day && !at(addDays(day, -1)) ? 'Anreisetag, ' : ''}belegt (${PORTAL[hit.source]})`
+    return at(addDays(day, -1)) ? 'Abreisetag, frei für die nächste Anreise' : 'frei'
   }
 
   const upcoming = bookings.filter((b) => b.end > now)
@@ -299,10 +301,11 @@ function Admin({ token, onExpired }: { token: string; onExpired: () => void }) {
           <MonthGrid y={ym.y} m={ym.m} locale="de-DE" size="lg" dayClass={dayClass} dayLabel={state ? dayLabel : undefined} onDay={onDay} />
         </div>
         <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-sm text-ink-soft">
-          <Legend className="bg-sage-light ring-1 ring-sage" text="frei" />
-          <Legend className="bg-wood-light" text="selbst eingetragen" />
-          <Legend className="bg-[#e8dccb] ring-1 ring-wood-light" text="über ein Portal gebucht" />
-          <Legend className="bg-moss" text="Ihre Auswahl" />
+          <Legend className={DAY.free} text="frei" />
+          <Legend className={DAY.busy} text="belegt (selbst eingetragen)" />
+          <Legend className={PORTAL_BUSY} text="belegt (über ein Portal)" />
+          <Legend className={DAY.half} text="An- oder Abreisetag" />
+          <Legend className={DRAFT} text="neuer Eintrag (noch nicht gespeichert)" />
         </div>
         {loadError && (
           <p role="alert" className="mt-4 text-base text-[#8a2f1d]">
@@ -466,10 +469,14 @@ function Admin({ token, onExpired }: { token: string; onExpired: () => void }) {
   )
 }
 
+const DRAFT = 'bg-[#1d4ed8] text-white font-semibold'
+const SELECTED = 'bg-[#7f1d1d] text-white font-semibold ring-4 ring-inset ring-[#fbbf24]'
+const PORTAL_BUSY = 'bg-[repeating-linear-gradient(135deg,#b91c1c_0_6px,#7f1d1d_6px_12px)] text-white font-semibold'
+
 function Legend({ className, text }: { className: string; text: string }) {
   return (
     <span className="flex items-center gap-2">
-      <span className={`size-4 rounded ${className}`} aria-hidden />
+      <span className={`size-5 shrink-0 rounded ${className}`} aria-hidden />
       {text}
     </span>
   )
