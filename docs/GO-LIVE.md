@@ -45,7 +45,7 @@ Begründung: Wir brauchen die Redirects (www, alte Adressen) und eine saubere Tr
 
 | Variable | Vorschau (`main`) | Produktion (`production`) |
 | --- | --- | --- |
-| `NEXT_PUBLIC_PREVIEW` | `1` | **nicht setzen** |
+| `NEXT_PUBLIC_PREVIEW` | `1` (über `npm run build:preview`) | **nicht setzen** |
 | `NEXT_PUBLIC_SHOW_PLACEHOLDERS` | (Standard, zeigt Platzhalter) | `false` |
 | `NEXT_PUBLIC_INQUIRY_URL` | Lambda-URL | Lambda-URL |
 | `NEXT_PUBLIC_GOATCOUNTER_CODE` | leer | nur setzen, wenn der Besitzer Statistik will (dann erscheint der Abschnitt in der Datenschutzerklärung automatisch) |
