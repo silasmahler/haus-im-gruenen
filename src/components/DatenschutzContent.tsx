@@ -22,6 +22,13 @@ export function DatenschutzContent() {
 
       <section>
         <h2 className="mb-1 text-base font-semibold text-[var(--brand-ink)]">
+          {t.datenschutz.hostingHeading}
+        </h2>
+        <p>{t.datenschutz.hostingText}</p>
+      </section>
+
+      <section>
+        <h2 className="mb-1 text-base font-semibold text-[var(--brand-ink)]">
           {t.datenschutz.storageHeading}
         </h2>
         <p>{t.datenschutz.storageText}</p>

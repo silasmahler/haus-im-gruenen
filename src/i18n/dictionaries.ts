@@ -137,6 +137,8 @@ export interface Dictionary {
     title: string
     siteHeading: string
     siteText: string
+    hostingHeading: string
+    hostingText: string
     storageHeading: string
     storageText: string
     analyticsHeading: string
@@ -541,6 +543,9 @@ export const dictionaries: Record<Locale, Dictionary> = {
       siteHeading: 'Diese Webseite',
       siteText:
         'Diese Seite dient als Gästeinformation für das Ferienhaus "Haus im Grünen" in Rendswühren. Sie enthält keine Formulare und erhebt selbst keine personenbezogenen Daten.',
+      hostingHeading: 'Hosting',
+      hostingText:
+        'Diese Website wird über GitHub Pages (GitHub Inc., 88 Colin P. Kelly Jr. Street, San Francisco, CA 94107, USA) ausgeliefert. Beim Aufruf der Seiten verarbeitet GitHub technisch notwendige Daten wie deine IP-Adresse, Datum und Uhrzeit sowie die aufgerufene Seite, um die Website bereitzustellen und ihre Sicherheit zu gewährleisten. Dabei können Daten in die USA übermittelt werden. Rechtsgrundlage ist Art. 6 Abs. 1 lit. f DSGVO.',
       storageHeading: 'Lokale Speicherung (Hausregeln)',
       storageText:
         'Beim Bestätigen der Hausregeln wird ein Zeitstempel im lokalen Speicher (localStorage) deines Browsers abgelegt, damit dir die Regeln nicht bei jedem Besuch erneut angezeigt werden. Diese Information verlässt dein Gerät nicht und wird nicht an uns oder Dritte übertragen. Ebenso wird deine Sprachwahl (Deutsch/Englisch) lokal gespeichert.',
@@ -945,6 +950,9 @@ export const dictionaries: Record<Locale, Dictionary> = {
       siteHeading: 'This website',
       siteText:
         'This page serves as guest information for the holiday home "Haus im Grünen" in Rendswühren. It contains no forms and does not itself collect any personal data.',
+      hostingHeading: 'Hosting',
+      hostingText:
+        'This website is served via GitHub Pages (GitHub Inc., 88 Colin P. Kelly Jr. Street, San Francisco, CA 94107, USA). When you visit, GitHub processes technically necessary data such as your IP address, date and time and the page requested, in order to deliver the website and keep it secure. Data may be transferred to the USA in the process. The legal basis is Art. 6(1)(f) GDPR.',
       storageHeading: 'Local storage (house rules)',
       storageText:
         'When you confirm the house rules, a timestamp is stored in your browser\u2019s local storage (localStorage) so the rules aren\u2019t shown again on every visit. This information never leaves your device and is not transmitted to us or any third party. Your language choice (German/English) is stored locally in the same way.',
